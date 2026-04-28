@@ -29,6 +29,33 @@ and exit.
 
 Search Gmail: `newer_than:1d -category:promotions`, cap **30**.
 
+## 2a. Special source: the claude-inbox alias
+
+Some messages are notes I sent to myself as the bot's inbound channel.
+Detect them by **either**:
+
+- the recipient address contains a configured alias (e.g.
+  `+claude-inbox@`, `claude-inbox@<my-domain>`), or
+- the `From:` address matches my own primary address from `rules.md`
+  (i.e. self-sent mail).
+
+For these messages:
+
+- **Never apply the "skip aggressively" rules in step 3** — these are
+  intentional, never marketing or receipts.
+- Use the body literally as the ticket summary. The subject is
+  hint-only.
+- Default classification: `task` if the body reads like an action
+  ("sign X", "renew Y", "buy Z"), `research` if it reads like a
+  decision ("find a Z", "choose between", "best X in Y"), `tracking`
+  if it's a passive note ("waiting on refund from Acme").
+- Priority: `Medium` unless the body says otherwise ("urgent", "high").
+- Due date: parse from the body if present ("by 30 May", "next Friday");
+  otherwise today + 14 for tasks, today + 7 for research.
+
+Then continue with steps 3–8 below as usual (dedup, calendar pre-check,
+Jira create, calendar create, heartbeat).
+
 ## 3. Classify each message
 
 Apply in order, **first match wins**:

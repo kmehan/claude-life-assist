@@ -30,62 +30,115 @@ back peace of mind.
 
 ## 🏗️ Architecture
 
+Three small agents, one shared board, one persistent brain. You stay in
+the loop via **Jira** — that's where the bot reads your intent and
+posts everything it finds. Drive holds the long-lived state. Gmail is
+the inbound firehose (and a back-channel for you, see below).
+
+### How you and the bot talk to each other
+
 ```
-         ┌────────────────────────────────────────────────────────────┐
-         │                          YOU                               │
-         │   read tickets · move to Done · add manual issues          │
-         └─────┬──────────────────────────────────────────┬───────────┘
-               │                                          │
-               ▼                                          ▼
-   ┌────────────────────────┐                   ┌───────────────────────┐
-   │   📋  Jira (KAN)       │ ◄──── sync ────►  │   📅  Google Calendar │
-   │                        │                   │   mirror of due dates │
-   │   Backlog · To Do ·    │                   │                       │
-   │   In Progress ·        │                   └───────────────────────┘
-   │   Under Review · Done  │
-   └─────▲────┬─────────────┘
-         │    │
-         │    └────── reads ──┐
-         │                    ▼
-   ┌─────┴────────────────────────────────────────────────────────┐
-   │            ⚙️   CLAUDE ROUTINES  (scheduled, isolated)       │
-   ├──────────────────────────────────────────────────────────────┤
-   │  06:05  📥  ingest      Gmail   →  Jira + Calendar           │
-   │  18:00  🔄  reconcile   Jira    ↔  Calendar  ·  manual pickup│
-   │  19:00  🔍  research    Web     →  Jira comment              │
-   └────┬───────────────────┬────────────────────┬────────────────┘
-        │                   │                    │
-        ▼                   ▼                    ▼
-   ┌──────────┐      ┌─────────────────┐    ┌──────────────────────┐
-   │ 📧 Gmail │      │ 🌐 web_search   │    │ 🗂  Google Drive     │
-   │read-only │      │     + web_fetch │    │   rules.md           │
-   └──────────┘      └─────────────────┘    │   providers.md       │
-                                            └──────────────────────┘
-                                                     ▲
-                                                     │
-                                          the "brain": you tune it,
-                                          the bots read it every run
+═══════════════════════════════════════════════════════════════════════════
+                            HUMAN IN THE LOOP
+═══════════════════════════════════════════════════════════════════════════
+
+                       ╭─────────────────────────╮
+                       │           YOU           │
+                       ╰──┬───────────────┬──────╯
+                          │               │
+              you → bot   │               │   bot → you
+   ┌──────────────────────┘               └─────────────────────┐
+   │                                                            │
+   ▼                                                            ▼
+ ┌─────────────────────┐  ┌─────────────────┐         ┌──────────────────┐
+ │ 📋 Jira (your KAN)  │  │ 📧 Gmail        │         │ 📋 Jira          │
+ │  • move to Done     │  │  • normal mail  │         │  • new tickets   │
+ │    when you handle  │  │    arrives here │         │  • comments with │
+ │    a ticket         │  │  • +claude-     │         │    options /    │
+ │  • add a manual     │  │    inbox alias  │         │    classify Qs   │
+ │    ticket           │  │    is your      │         │  • status moves  │
+ │  • comment + move   │  │    scratchpad   │         │  • daily LOG     │
+ │    back to To Do    │  │    inbox        │         │    heartbeat     │
+ │    to refine a      │  │                 │         │                  │
+ │    research result  │  │  (just email    │         │ 📅 Calendar      │
+ │                     │  │   yourself —    │         │  • mirrored      │
+ │ 🗂 Drive            │  │   becomes a     │         │    deadlines     │
+ │  • edit rules.md    │  │   ticket the    │         │    with reminders│
+ │    (skip rules,     │  │   next morning) │         │                  │
+ │    priorities,      │  │                 │         └──────────────────┘
+ │    HOLIDAY MODE)    │  │                 │
+ │  • update           │  │                 │
+ │    providers.md     │  │                 │
+ └─────────────────────┘  └─────────────────┘
 ```
 
-Two source-of-truth files in your Drive folder are the **brain**:
+The pattern: **Jira is the conversation**. The bot files into Jira, you
+respond in Jira. The Gmail alias gives you a low-friction way to throw
+something at the bot without opening Jira ("dentist appointment in 6
+months — find a Südstadt one") — the next ingest sees it, classifies it,
+and creates the ticket.
 
-- **`rules.md`** — what to ignore, who is loud, what counts as a bill,
-  classification rules, priorities, lead times.
-- **`providers.md`** — your vetted address book; the research job reads
-  it before searching the web and updates it with new finds.
+### The three agents
+
+```
+═══════════════════════════════════════════════════════════════════════════
+              THREE AGENTS — each with a frozen MCP toolset
+═══════════════════════════════════════════════════════════════════════════
+
+  ┌─────────────────────────┐ ┌─────────────────────────┐ ┌─────────────────────────┐
+  │   📥 INGEST AGENT       │ │   🔄 RECONCILE AGENT    │ │   🔍 RESEARCH AGENT     │
+  │   06:05 daily           │ │   18:00 daily           │ │   19:00 daily           │
+  ├─────────────────────────┤ ├─────────────────────────┤ ├─────────────────────────┤
+  │  reads:                 │ │  reads:                 │ │  reads:                 │
+  │  • 📧 Gmail (read-only) │ │  • 🗂 Drive (rules)     │ │  • 🗂 Drive (rules +   │
+  │  • 🗂 Drive (rules)    │ │  • 📋 Jira (last 24h)   │ │    providers)           │
+  │                         │ │  • 📅 Calendar          │ │  • 📋 Jira (research   │
+  │  writes:                │ │                         │ │    tickets + comments)  │
+  │  • 📋 Jira tickets      │ │  writes:                │ │  • 🌐 the open web      │
+  │  • 📅 Calendar events   │ │  • 📋 Jira (transitions │ │                         │
+  │                         │ │    + comments)          │ │  writes:                │
+  │  no web · no send       │ │  • 📅 Calendar (create, │ │  • 📋 Jira comments     │
+  │                         │ │    update, delete)      │ │    (options + recs)     │
+  │                         │ │                         │ │  • 🗂 providers.md     │
+  │                         │ │  no web · no Gmail      │ │                         │
+  │                         │ │                         │ │  no Gmail · no calendar │
+  └─────────────────────────┘ └─────────────────────────┘ └─────────────────────────┘
+            │                            │                           │
+            ▼                            ▼                           ▼
+   inbox → tickets +            keeps Jira ↔ Calendar       verifies options
+   calendar mirrors              in sync, picks up           are still open before
+   (with dedup by                tickets you added            recommending; updates
+   message-ID label)             by hand                      providers.md memory
+```
+
+All three agents share three rules:
+
+1. **Read `rules.md` first.** If `HOLIDAY MODE: ON`, log one line and exit.
+2. **Log a daily heartbeat** to a dedicated `LOG` Jira ticket so you can
+   see at a glance which jobs ran and what they did.
+3. **Never transition to Done.** Done is your signal that the thing was
+   actually handled. The bot can move tickets to `In Progress`,
+   `Under Review`, `Backlog` — never to `Done`.
+
+### Persistent state lives in Drive
+
+| File | Role | Read by | Written by |
+|---|---|---|---|
+| 🗂 `rules.md` | The brain — classification, skip rules, priorities, lead times, the kill switch | all three agents | you |
+| 🗂 `providers.md` | Your vetted address book — research consults this before searching | research agent | research agent + you |
 
 Tune those, and behaviour changes on the **next run**. No deploy. No code.
 
 ---
 
-## 🛠️ MCP tools per job
+## 🛠️ MCP tools at a glance
 
-| Job | Trigger | MCP tools | Reach per run |
+| Agent | Trigger | MCP tools | Hard caps per run |
 |---|---|---|---|
-| **📥 ingest** | 06:05 daily | Gmail (read), Drive (read), Jira (read + write), Calendar (read + create) | last 24h of mail, ≤30 messages |
-| **🔄 reconcile** | 18:00 daily | Drive (read), Jira (read + write), Calendar (read + write + delete) | tickets touched in 24h, next 30d of calendar |
-| **🔍 research** | 19:00 daily | Drive (read + write), Jira (read + comment + transition), web_search, web_fetch | 2 oldest research tickets |
-| **🧰 setup helper** | one-time, in chat | same as the three above, but **dry-run only** | last ~20 emails, no writes |
+| **📥 ingest** | 06:05 daily | Gmail (read), Drive (read), Jira (read + create + transition + comment), Calendar (list + create) | last 24h of mail · ≤30 messages |
+| **🔄 reconcile** | 18:00 daily | Drive (read), Jira (read + write), Calendar (read + write + delete) | tickets touched in 24h · 50 cal events · 10 stale nudges |
+| **🔍 research** | 19:00 daily | Drive (read + write), Jira (read + comment + transition), web_search, web_fetch | 2 oldest research tickets · 1 redo search if all candidates fail verification |
+| **🧰 setup helper** | one-time, in chat | same connectors, but **dry-run** only | last ~20 emails · no writes |
 
 What you'll notice is **missing**: no shell, no filesystem, no Slack /
 SMS / outbound mail, no banking, no Amazon, no code execution. By design.
@@ -136,7 +189,27 @@ file. You do **not** need to write code.
 2. Copy `config/rules.md` and `config/providers.md` from this repo into that folder.
 3. Open `rules.md` in Drive and fill in the `[FILL IN]` blocks at the top (your name, email, timezone, Jira site, project key). Skip the rest for now — tune later.
 
-#### 3. Connect Claude to your tools
+#### 3. Set up an inbox alias *(recommended)*
+
+Pick a Gmail alias you'll use as a scratchpad inbox for the bot:
+
+- **Easiest:** just use the built-in `+` trick. If your address is
+  `you@gmail.com`, then `you+claude-inbox@gmail.com` already works — Gmail
+  delivers it to the same inbox, no configuration. Save it as a contact
+  named `claude-inbox` so it's two taps away on your phone.
+- **Cleaner:** set up a real alias under
+  Gmail → Settings → Accounts → *Send mail as*, e.g.
+  `claude-inbox@yourdomain.com` forwarding to your main address.
+
+Then bookmark / shortcut that address. Anytime you think of something,
+fire off a one-line email to it ("dentist in 6 months — find one in
+Südstadt"). The next ingest run picks it up, classifies it, files it as
+a Jira ticket, and mirrors a deadline to Calendar.
+
+This is the bot's main inbound channel for ad-hoc requests. You don't
+have to open Jira to talk to it.
+
+#### 4. Connect Claude to your tools
 In Claude.ai, open Settings → Connectors and connect:
 - **Gmail** — read-only is enough
 - **Google Calendar** — read + write on primary
@@ -146,14 +219,14 @@ In Claude.ai, open Settings → Connectors and connect:
 
 Grant the **narrowest** scopes the connector lets you.
 
-#### 4. Add the three Routines
+#### 5. Add the three Routines
 For each prompt in `prompts/` (`ingest.md`, `research.md`, `reconcile.md`):
 1. In Claude.ai, create a new Routine / scheduled prompt.
 2. Paste the prompt body in.
 3. Set the trigger to the time at the top of each prompt.
 4. Save.
 
-#### 5. Run the setup helper once
+#### 6. Run the setup helper once
 Paste `prompts/setup.md` into a normal Claude chat (not a Routine). It
 walks you through:
 - sanity-checking your `rules.md`
@@ -161,7 +234,7 @@ walks you through:
 - a **dry run** on real Gmail so you can see what would happen, with
   nothing actually being created
 
-#### 6. Watch the first day
+#### 7. Watch the first day
 Run **ingest** manually once. If the proposals look sane, let the
 schedule take over. If it does something weird, edit `rules.md` (skip
 rules, label rules, priorities) and re-run. Most tuning happens in
@@ -188,6 +261,28 @@ Common things to tune:
 `providers.md` is your personal vetted address book. The research job
 reads it before searching the web, so it stops re-suggesting places you
 have already vetted (or rejected).
+
+---
+
+## 💬 Talking to the bot (and it back to you)
+
+Once the system is running, day-to-day interaction looks like this:
+
+| You want to... | What you do | When the bot reacts |
+|---|---|---|
+| **Ask the bot to find something** | Email the inbox alias: *"find a vet in Köln-Süd that takes new patients"* | Next morning's ingest creates a `research` ticket. That evening's research run posts options as a comment. |
+| **Add a one-off task** | Email the alias: *"sign Anmeldung renewal form by 30 May"* | Next ingest creates a task ticket with a calendar reminder. |
+| **Refine a research result you didn't like** | Comment on the ticket (*"not Lindenthal, must be in Südstadt"*) and move it back to **To Do** | Next research run reads the last user comment as a refinement directive and tries again, skipping anything already suggested. |
+| **Tell the bot you're done** | Move the ticket to **Done** | Next reconcile run deletes the mirrored calendar event. |
+| **Pause everything** | Set `HOLIDAY MODE: ON` in `rules.md` (in Drive) | All three jobs see it on the next run, log "skipped", and exit. |
+| **Permanently ignore a sender / subscription** | Add it to the skip rules in `rules.md` | Effective on the next ingest run. No restart, no redeploy. |
+| **Add a vetted provider you found yourself** | Append a row to `providers.md` with `Last verified: <today>` | Next research run prefers it over searching the web. |
+
+The bot uses **Jira comments** as its main reply surface — that's where
+you'll find research options, classification questions
+(*"Couldn't classify — is this tracking, research, or a bill?"*), and
+nudges on stale tickets. The `LOG` ticket is the operational
+heartbeat — three lines per day if everything ran cleanly.
 
 ---
 
