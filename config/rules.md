@@ -25,7 +25,11 @@ return.
 ## Identity
 
 - Name: [FILL IN]
-- Email: [FILL IN]
+- Email: [FILL IN — your primary Gmail address]
+- Inbox alias for the bot: [FILL IN — e.g. `you+claude-inbox@gmail.com`
+  or `claude-inbox@yourdomain.com`. Mail addressed here, or sent from
+  your own primary address, bypasses the skip rules and is filed
+  directly. Leave blank if you don't use an alias.]
 - Timezone: [FILL IN — e.g. Europe/Berlin, America/New_York]
 - City / region: [FILL IN]
 - Languages I read fluently: [FILL IN — e.g. English, German]
